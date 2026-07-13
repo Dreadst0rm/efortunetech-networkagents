@@ -106,7 +106,7 @@ func runScan(cfg *config.Config, outputDir string) {
 		} else {
 			internalCount++
 		}
-		if report.IsSuspicious(c) {
+		if scanner.IsExternalIP(c.RemoteAddr) {
 			suspiciousCount++
 		}
 	}
@@ -297,16 +297,16 @@ func runScan(cfg *config.Config, outputDir string) {
 			Comment: w.Comment,
 		})
 	}
-	reportData := report.Data{
-		System:      sysInfo,
-		Connections: conns,
-		Processes:   procs,
-		Risks:       risks,
-		Security:    secInfo,
-		Baseline:    diff,
-		Whitelist:   whitelist,
-		DNSQueries:  captureResult,
-	}
+	reportData := report.ToReportData(
+		sysInfo,
+		conns,
+		procs,
+		risks,
+		secInfo,
+		diff,
+		whitelist,
+		captureResult,
+	)
 	timestamp := time.Now().Format("20060102_150405")
 	mdFile := fmt.Sprintf("%s/network_sentinel_%s_%s.md", outputDir, sysInfo.Hostname, timestamp)
 	if err := report.GenerateMarkdown(reportData, mdFile); err != nil {
@@ -332,10 +332,21 @@ func runScan(cfg *config.Config, outputDir string) {
 		fmt.Println("=======================================")
 		fmt.Println("  Suspicious Connections")
 		fmt.Println("=======================================")
-		suspiciousConns := []scanner.Connection{}
+		suspiciousConns := []report.ConnectionReport{}
 		for _, c := range conns {
-			if report.IsSuspicious(c) {
-				suspiciousConns = append(suspiciousConns, c)
+			cr := report.ConnectionReport{
+				ProcessID:  c.ProcessID,
+				Process:    c.Process,
+				LocalAddr:  c.LocalAddr,
+				LocalPort:  c.LocalPort,
+				RemoteAddr: c.RemoteAddr,
+				RemotePort: c.RemotePort,
+				Protocol:   c.Protocol,
+				State:      c.State,
+				Direction:  c.Direction,
+			}
+			if report.IsSuspicious(cr) {
+				suspiciousConns = append(suspiciousConns, cr)
 			}
 		}
 		for _, c := range suspiciousConns {

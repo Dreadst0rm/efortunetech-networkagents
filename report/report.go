@@ -10,30 +10,18 @@ import (
 	"strings"
 	"time"
 
-	"networksentinel/baseline"
-	"networksentinel/dns"
 	"networksentinel/processinfo"
 	"networksentinel/scanner"
-	"networksentinel/systeminfo"
 	"networksentinel/version"
 )
+
+// Data is an alias for ReportData, kept for backward compatibility.
+type Data = ReportData
 
 // WhitelistedIP represents a whitelisted IP with its comment.
 type WhitelistedIP struct {
 	IP      string
 	Comment string
-}
-
-// Data bundles all data needed for a report.
-type Data struct {
-	System      *systeminfo.SystemDetails
-	Connections []scanner.Connection
-	Processes   []scanner.ProcessEntry
-	Risks       []scanner.ConnectionRisk
-	Security    map[int]processinfo.Info
-	Baseline    baseline.DiffResult
-	Whitelist   []WhitelistedIP
-	DNSQueries  *dns.CaptureResult
 }
 
 // Findings summarizes the risk analysis.
@@ -55,56 +43,81 @@ type Findings struct {
 func GenerateMarkdown(data Data, filename string) error {
 	var sb strings.Builder
 
+	writeHeader(&sb, data)
+	writeSystemSection(&sb, data.System)
+	writeConnectionsSummary(&sb, data.Connections)
+	writeExternalEndpoints(&sb, data.Connections)
+	writeDNSQueries(&sb, data.DNSQueries)
+	writeSuspiciousConnections(&sb, data.Connections)
+	writeRiskAnalysis(&sb, data.Risks)
+	writeWhitelistedConnections(&sb, data.Risks, data.Whitelist)
+	writeTopProcesses(&sb, data.Connections, data.Processes)
+	writePrivilegeEscalation(&sb, data.Security)
+	writeBaselineComparison(&sb, data.Baseline)
+	writeKeyFindings(&sb, data.Connections, data.Risks, data.Security)
+
+	return os.WriteFile(filename, []byte(sb.String()), 0644)
+}
+
+// writeHeader writes the report title and version header.
+func writeHeader(sb *strings.Builder, data ReportData) {
 	sb.WriteString("# Process Network Analysis Report\n\n")
 	sb.WriteString(fmt.Sprintf("**Version:** %s | **Scan time:** %s\n\n", version.Version, time.Now().Format(time.RFC1123)))
+}
 
-	// System overview
+// writeSystemSection writes the System Information section.
+func writeSystemSection(sb *strings.Builder, sys SystemInfo) {
 	sb.WriteString("## System Information\n\n")
-	if data.System != nil {
+	if sys.Hostname != "" {
 		sb.WriteString("| Field | Value |\n")
 		sb.WriteString("|-------|-----|\n")
-		sb.WriteString(fmt.Sprintf("| Hostname | `%s` |\n", data.System.Hostname))
-		sb.WriteString(fmt.Sprintf("| OS | `%s` |\n", data.System.OSPlatform))
-		if len(data.System.LocalIPs) > 0 {
-			sb.WriteString(fmt.Sprintf("| Local IPs | `%s` |\n", strings.Join(data.System.LocalIPs, ", ")))
+		sb.WriteString(fmt.Sprintf("| Hostname | `%s` |\n", sys.Hostname))
+		sb.WriteString(fmt.Sprintf("| OS | `%s` |\n", sys.OSPlatform))
+		if len(sys.LocalIPs) > 0 {
+			sb.WriteString(fmt.Sprintf("| Local IPs | `%s` |\n", strings.Join(sys.LocalIPs, ", ")))
 		}
 	}
 	sb.WriteString("\n")
+}
 
-	// Network connections summary
+// writeConnectionsSummary writes the Network Connections Summary section.
+func writeConnectionsSummary(sb *strings.Builder, conns []ConnectionReport) {
 	sb.WriteString("## Network Connections Summary\n\n")
-	if len(data.Connections) == 0 {
+	if len(conns) == 0 {
 		sb.WriteString("No network connections found.\n\n")
-	} else {
-		outbound := 0
-		inbound := 0
-		stateCounts := make(map[string]int)
-		for _, c := range data.Connections {
-			stateCounts[c.State]++
-			if c.Direction == "outbound" {
-				outbound++
-			} else {
-				inbound++
-			}
-		}
-		sb.WriteString("| Metric | Count |\n")
-		sb.WriteString("|--------|-------|\n")
-		sb.WriteString(fmt.Sprintf("| Total connections | %d |\n", len(data.Connections)))
-		sb.WriteString(fmt.Sprintf("| Outbound | %d |\n", outbound))
-		sb.WriteString(fmt.Sprintf("| Inbound | %d |\n", inbound))
-		var states []string
-		for s, n := range stateCounts {
-			states = append(states, fmt.Sprintf("%s=%d", s, n))
-		}
-		sort.Strings(states)
-		sb.WriteString(fmt.Sprintf("| Connection states | %s |\n", strings.Join(states, "; ")))
+		return
 	}
+	outbound := 0
+	inbound := 0
+	stateCounts := make(map[string]int)
+	for _, c := range conns {
+		stateCounts[c.State]++
+		if c.Direction == "outbound" {
+			outbound++
+		} else {
+			inbound++
+		}
+	}
+	sb.WriteString("| Metric | Count |\n")
+	sb.WriteString("|--------|-------|\n")
+	sb.WriteString(fmt.Sprintf("| Total connections | %d |\n", len(conns)))
+	sb.WriteString(fmt.Sprintf("| Outbound | %d |\n", outbound))
+	sb.WriteString(fmt.Sprintf("| Inbound | %d |\n", inbound))
+	var states []string
+	for s, n := range stateCounts {
+		states = append(states, fmt.Sprintf("%s=%d", s, n))
+	}
+	sort.Strings(states)
+	sb.WriteString(fmt.Sprintf("| Connection states | %s |\n", strings.Join(states, "; ")))
+	sb.WriteString("\n")
+}
 
-	// External endpoints
+// writeExternalEndpoints writes the External Endpoints section.
+func writeExternalEndpoints(sb *strings.Builder, conns []ConnectionReport) {
 	sb.WriteString("\n## External Endpoints\n\n")
 	extMap := make(map[string][]int)
 	extDNS := make(map[string]string)
-	for _, c := range data.Connections {
+	for _, c := range conns {
 		if IsExternal(c) && c.Direction == "outbound" {
 			if _, ok := extMap[c.RemoteAddr]; !ok {
 				extMap[c.RemoteAddr] = []int{}
@@ -143,28 +156,34 @@ func GenerateMarkdown(data Data, filename string) error {
 			dnsName := extDNS[addr]
 			sb.WriteString(fmt.Sprintf("| `%s` | `%s` | `%s` |\n", addr, dnsName, strings.Join(ports, ", ")))
 		}
+		sb.WriteString("\n")
 	}
+}
 
-	// DNS Queries
+// writeDNSQueries writes the DNS Queries section.
+func writeDNSQueries(sb *strings.Builder, dnsQueries *DNSCaptureReport) {
 	sb.WriteString("\n## DNS Queries\n\n")
-	if data.DNSQueries != nil && len(data.DNSQueries.Queries) > 0 {
+	if dnsQueries != nil && len(dnsQueries.Queries) > 0 {
 		sb.WriteString("| Process | PID | Query Name |\n")
 		sb.WriteString("|---------|---|----------|\n")
-		for _, q := range data.DNSQueries.Queries {
+		for _, q := range dnsQueries.Queries {
 			process := q.Process
 			if process == "" {
 				process = fmt.Sprintf("PID:%d", q.PID)
 			}
 			sb.WriteString(fmt.Sprintf("| `%s` | %d | `%s` |\n", process, q.PID, q.QueryName))
 		}
+		sb.WriteString("\n")
 	} else {
 		sb.WriteString("No DNS queries captured.\n\n")
 	}
+}
 
-	// Suspicious connections
+// writeSuspiciousConnections writes the Suspicious Connections section.
+func writeSuspiciousConnections(sb *strings.Builder, conns []ConnectionReport) {
 	sb.WriteString("\n## Suspicious Connections\n\n")
-	var suspiciousConns []scanner.Connection
-	for _, c := range data.Connections {
+	var suspiciousConns []ConnectionReport
+	for _, c := range conns {
 		if IsSuspicious(c) {
 			suspiciousConns = append(suspiciousConns, c)
 		}
@@ -177,41 +196,46 @@ func GenerateMarkdown(data Data, filename string) error {
 		for _, c := range suspiciousConns {
 			sb.WriteString(fmt.Sprintf("| `%s` | %d | `%s` | `%s` | %d | `%s` |\n", c.Process, c.ProcessID, c.DNSName, c.RemoteAddr, c.RemotePort, c.State))
 		}
+		sb.WriteString("\n")
 	}
+}
 
-	// Risk summary
+// writeRiskAnalysis writes the Risk Analysis Summary section.
+func writeRiskAnalysis(sb *strings.Builder, risks []RiskReport) {
 	sb.WriteString("\n## Risk Analysis Summary\n\n")
-	if len(data.Risks) == 0 {
+	if len(risks) == 0 {
 		sb.WriteString("No suspicious outbound connections detected.\n\n")
-	} else {
-		// Count risk levels
-		critical, high, medium, low := 0, 0, 0, 0
-		for _, r := range data.Risks {
-			switch r.RiskLevel {
-			case scanner.RiskCritical:
-				critical++
-			case scanner.RiskHigh:
-				high++
-			case scanner.RiskMedium:
-				medium++
-			case scanner.RiskLow:
-				low++
-			}
-		}
-		sb.WriteString("| Risk Level | Count |\n")
-		sb.WriteString("|-----------|------|\n")
-		sb.WriteString(fmt.Sprintf("| **CRITICAL** | %d |\n", critical))
-		sb.WriteString(fmt.Sprintf("| **HIGH** | %d |\n", high))
-		sb.WriteString(fmt.Sprintf("| **MEDIUM** | %d |\n", medium))
-		sb.WriteString(fmt.Sprintf("| **LOW** | %d |\n", low))
-		sb.WriteString(fmt.Sprintf("| **TOTAL** | %d |\n", len(data.Risks)))
+		return
 	}
+	critical, high, medium, low := 0, 0, 0, 0
+	for _, r := range risks {
+		switch r.RiskLevel {
+		case scanner.RiskCritical:
+			critical++
+		case scanner.RiskHigh:
+			high++
+		case scanner.RiskMedium:
+			medium++
+		case scanner.RiskLow:
+			low++
+		}
+	}
+	sb.WriteString("| Risk Level | Count |\n")
+	sb.WriteString("|-----------|------|\n")
+	sb.WriteString(fmt.Sprintf("| **CRITICAL** | %d |\n", critical))
+	sb.WriteString(fmt.Sprintf("| **HIGH** | %d |\n", high))
+	sb.WriteString(fmt.Sprintf("| **MEDIUM** | %d |\n", medium))
+	sb.WriteString(fmt.Sprintf("| **LOW** | %d |\n", low))
+	sb.WriteString(fmt.Sprintf("| **TOTAL** | %d |\n", len(risks)))
+	sb.WriteString("\n")
+}
 
-	// Whitelisted connections
+// writeWhitelistedConnections writes the Whitelisted Connections section.
+func writeWhitelistedConnections(sb *strings.Builder, risks []RiskReport, whitelist []WhitelistedIP) {
 	sb.WriteString("\n## Whitelisted Connections\n\n")
-	if len(data.Risks) > 0 {
-		var whitelisted []scanner.ConnectionRisk
-		for _, r := range data.Risks {
+	if len(risks) > 0 {
+		var whitelisted []RiskReport
+		for _, r := range risks {
 			if r.IsWhitelisted {
 				whitelisted = append(whitelisted, r)
 			}
@@ -223,8 +247,8 @@ func GenerateMarkdown(data Data, filename string) error {
 			sb.WriteString("|---------|---|------|-----|----------|---------|\n")
 			for _, r := range whitelisted {
 				comment := ""
-				for _, w := range data.Whitelist {
-					if strings.EqualFold(w.IP, r.Connection.RemoteAddr) {
+				for _, w := range whitelist {
+					if strings.EqualFold(w.IP, r.RemoteAddr) {
 						comment = sanitizeMarkdown(w.Comment)
 						break
 					}
@@ -237,50 +261,63 @@ func GenerateMarkdown(data Data, filename string) error {
 	} else {
 		sb.WriteString("No whitelisted connections detected.\n\n")
 	}
+}
 
-	// Top processes by network activity
+// writeTopProcesses writes the Top Processes by Network Activity section.
+func writeTopProcesses(sb *strings.Builder, conns []ConnectionReport, procs []ProcessReport) {
 	sb.WriteString("\n## Top Processes by Network Activity\n\n")
 	procCount := make(map[string]int)
 	procPID := make(map[string]int)
-	for _, c := range data.Connections {
-		procCount[c.Process]++
-		procPID[c.Process] = c.ProcessID
+	for _, c := range conns {
+		if c.Process != "" {
+			procCount[c.Process]++
+			procPID[c.Process] = c.ProcessID
+		}
 	}
-	var procs []string
+	var procNames []string
 	for p := range procCount {
-		procs = append(procs, p)
+		procNames = append(procNames, p)
 	}
-	sort.Slice(procs, func(i, j int) bool {
-		return procCount[procs[i]] > procCount[procs[j]]
+	sort.Slice(procNames, func(i, j int) bool {
+		return procCount[procNames[i]] > procCount[procNames[j]]
 	})
-	if len(procs) == 0 {
-		sb.WriteString("No process data available.\n")
+	if len(procNames) == 0 {
+		sb.WriteString("No process data available.\n\n")
 	} else {
 		sb.WriteString("| Process | PID | Connections |\n")
 		sb.WriteString("|---------|---|-----------|\n")
-		for _, p := range procs[:min(20, len(procs))] {
+		for _, p := range procNames[:min(20, len(procNames))] {
 			sb.WriteString(fmt.Sprintf("| `%s` | %d | %d |\n", p, procPID[p], procCount[p]))
 		}
+		sb.WriteString("\n")
 	}
+}
 
-// Privilege escalation findings
+// writePrivilegeEscalation writes the Privilege Escalation Analysis section.
+func writePrivilegeEscalation(sb *strings.Builder, security []SecurityReport) {
 	sb.WriteString("\n## Privilege Escalation Analysis\n\n")
 	escalationCount := 0
-	if len(data.Security) > 0 {
+	if len(security) > 0 {
 		sb.WriteString("| PID | Process | Privilege | Signed | Exe Path |\n")
 		sb.WriteString("|---|---------|-----------|--------|----------|\n")
 		var pids []int
-		for pid := range data.Security {
-			pids = append(pids, pid)
+		for _, s := range security {
+			pids = append(pids, s.PID)
 		}
 		sort.Ints(pids)
 		for _, pid := range pids {
-			info := data.Security[pid]
-			isElevated := info.PrivLevel == processinfo.Elevated || info.PrivLevel == processinfo.SYSTEM
+			var info SecurityReport
+			for _, s := range security {
+				if s.PID == pid {
+					info = s
+					break
+				}
+			}
+			isElevated := info.PrivLevel == "elevated" || info.PrivLevel == "system"
 			if isElevated && !info.IsSigned {
 				sb.WriteString(fmt.Sprintf("| %d | `%s` | `%s` | %v | `%s` |\n",
 					info.PID, info.Name, info.PrivLevel, info.IsSigned, info.ExePath))
-				if info.IsPrivEscalation() {
+				if isPrivEscalation(info) {
 					escalationCount++
 				}
 			}
@@ -291,34 +328,42 @@ func GenerateMarkdown(data Data, filename string) error {
 	} else {
 		sb.WriteString(fmt.Sprintf("\n**%d process(es) with privilege escalation risk (elevated + unsigned + temp path)**\n\n", escalationCount))
 	}
+}
 
-	// Baseline comparison
+// isPrivEscalation checks if a SecurityReport indicates privilege escalation risk.
+func isPrivEscalation(s SecurityReport) bool {
+	isElevated := s.PrivLevel == "elevated" || s.PrivLevel == "system"
+	return isElevated && !s.IsSigned && processinfo.IsSuspiciousPath(s.ExePath)
+}
+
+// writeBaselineComparison writes the Baseline Comparison section.
+func writeBaselineComparison(sb *strings.Builder, bl BaselineReport) {
 	sb.WriteString("\n## Baseline Comparison\n\n")
-	if data.Baseline.BaselineAge > 0 || len(data.Baseline.New) > 0 || len(data.Baseline.Gone) > 0 {
-		sb.WriteString(fmt.Sprintf("**Previous baseline age:** %s\n\n", data.Baseline.BaselineAge.Round(time.Second)))
+	if bl.BaselineAge > 0 || len(bl.New) > 0 || len(bl.Gone) > 0 {
+		sb.WriteString(fmt.Sprintf("**Previous baseline age:** %s\n\n", bl.BaselineAge.Round(time.Second)))
 		sb.WriteString(fmt.Sprintf("| Category | Count |\n"))
 		sb.WriteString("|----------|-------|\n")
-		sb.WriteString(fmt.Sprintf("| **New connections** | %d |\n", len(data.Baseline.New)))
-		sb.WriteString(fmt.Sprintf("| **Disappeared** | %d |\n", len(data.Baseline.Gone)))
-		sb.WriteString(fmt.Sprintf("| **Unchanged** | %d |\n", len(data.Baseline.Unchanged)))
+		sb.WriteString(fmt.Sprintf("| **New connections** | %d |\n", len(bl.New)))
+		sb.WriteString(fmt.Sprintf("| **Disappeared** | %d |\n", len(bl.Gone)))
+		sb.WriteString(fmt.Sprintf("| **Unchanged** | %d |\n", len(bl.Unchanged)))
 		sb.WriteString("\n")
 
-		if len(data.Baseline.New) > 0 {
+		if len(bl.New) > 0 {
 			sb.WriteString("### New Connections\n\n")
 			sb.WriteString("| Process | PID | DNS Name | Remote Address | Port | State |\n")
 			sb.WriteString("|---------|---|----------|------|-----|-------|\n")
-			for _, e := range data.Baseline.New {
+			for _, e := range bl.New {
 				sb.WriteString(fmt.Sprintf("| `%s` | %d | `%s` | `%s` | %d | `%s` |\n",
 					e.Process, e.ProcessID, "", e.RemoteAddr, e.RemotePort, e.State))
 			}
 			sb.WriteString("\n")
 		}
 
-		if len(data.Baseline.Gone) > 0 {
+		if len(bl.Gone) > 0 {
 			sb.WriteString("### Disappeared Connections\n\n")
 			sb.WriteString("| Process | PID | DNS Name | Remote Address | Port | State |\n")
 			sb.WriteString("|---------|---|----------|------|-----|-------|\n")
-			for _, e := range data.Baseline.Gone {
+			for _, e := range bl.Gone {
 				sb.WriteString(fmt.Sprintf("| `%s` | %d | `%s` | `%s` | %d | `%s` |\n",
 					e.Process, e.ProcessID, "", e.RemoteAddr, e.RemotePort, e.State))
 			}
@@ -327,9 +372,11 @@ func GenerateMarkdown(data Data, filename string) error {
 	} else {
 		sb.WriteString("No previous baseline found. Run the scanner again to establish a comparison.\n\n")
 	}
+}
 
-	// Findings summary
-	findings := countFindings(data.Connections, data.Risks, escalationCount)
+// writeKeyFindings writes the Key Findings section.
+func writeKeyFindings(sb *strings.Builder, conns []ConnectionReport, risks []RiskReport, security []SecurityReport) {
+	findings := countFindings(conns, risks, security)
 	sb.WriteString("\n## Key Findings\n\n")
 	sb.WriteString("| Finding | Count |\n")
 	sb.WriteString("|---------|------|\n")
@@ -343,17 +390,15 @@ func GenerateMarkdown(data Data, filename string) error {
 	sb.WriteString(fmt.Sprintf("| Low risk connections | %d |\n", findings.LowCount))
 	sb.WriteString(fmt.Sprintf("| Privilege escalation risks | %d |\n", findings.PrivEscalationCount))
 	sb.WriteString(fmt.Sprintf("| Whitelisted connections | %d |\n", findings.WhitelistedCount))
-
-	return os.WriteFile(filename, []byte(sb.String()), 0644)
 }
 
 // IsExternal returns true if the connection goes to an external (non-private) IP.
-func IsExternal(c scanner.Connection) bool {
+func IsExternal(c ConnectionReport) bool {
 	return scanner.IsExternalIP(c.RemoteAddr)
 }
 
 // IsSuspicious returns true if the connection target is outside the local machine.
-func IsSuspicious(c scanner.Connection) bool {
+func IsSuspicious(c ConnectionReport) bool {
 	return !IsLocal(c.RemoteAddr)
 }
 
@@ -372,18 +417,19 @@ func IsSuspiciousProcess(name string) bool {
 	return false
 }
 
-func Summarize(data Data) Findings {
+// Summarize returns a Findings summary from ReportData.
+func Summarize(data ReportData) Findings {
 	privEscCount := 0
 	for _, sec := range data.Security {
-		isElevated := sec.PrivLevel == processinfo.Elevated || sec.PrivLevel == processinfo.SYSTEM
+		isElevated := sec.PrivLevel == "elevated" || sec.PrivLevel == "system"
 		if isElevated && !sec.IsSigned {
 			privEscCount++
 		}
 	}
-	return countFindings(data.Connections, data.Risks, privEscCount)
+	return countFindings(data.Connections, data.Risks, data.Security)
 }
 
-func countFindings(conns []scanner.Connection, risks []scanner.ConnectionRisk, privEscCount int) Findings {
+func countFindings(conns []ConnectionReport, risks []RiskReport, security []SecurityReport) Findings {
 	f := Findings{}
 	seenEndpoints := make(map[string]bool)
 	seenSuspicious := make(map[int]bool)
@@ -398,7 +444,7 @@ func countFindings(conns []scanner.Connection, risks []scanner.ConnectionRisk, p
 				seenEndpoints[key] = true
 			}
 		}
-		if isSuspiciousPort(c.RemotePort) {
+		if scanner.IsSuspiciousPort(c.RemotePort) {
 			f.SuspiciousPorts++
 		}
 		if IsSuspiciousProcess(c.Process) {
@@ -406,7 +452,7 @@ func countFindings(conns []scanner.Connection, risks []scanner.ConnectionRisk, p
 		}
 	}
 	f.SuspiciousProcs = len(seenSuspicious)
-	f.PrivEscalationCount = privEscCount
+	f.PrivEscalationCount = len(security)
 
 	for _, r := range risks {
 		switch r.RiskLevel {
@@ -429,26 +475,21 @@ func countFindings(conns []scanner.Connection, risks []scanner.ConnectionRisk, p
 	return f
 }
 
-func isSuspiciousPort(port int) bool {
-	return scanner.IsSuspiciousPort(port)
-}
-
-// sanitizeMarkdown escapes pipe characters and backticks in strings used in Markdown tables.
 func sanitizeMarkdown(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "|", "\\|"), "`", "\\`")
 }
 
 // GenerateJSON writes the full scan data as a JSON file.
-func GenerateJSON(data Data, filename string) error {
+func GenerateJSON(data ReportData, filename string) error {
 	type jsonReport struct {
 		Version     string                    `json:"version"`
 		ScanTime    string                    `json:"scan_time"`
-		System      *systeminfo.SystemDetails `json:"system"`
-		Connections []scanner.Connection      `json:"connections"`
-		Processes   []scanner.ProcessEntry    `json:"processes"`
-		Risks       []scanner.ConnectionRisk  `json:"risks"`
-		Security    map[int]processinfo.Info  `json:"security"`
-		Baseline    baseline.DiffResult       `json:"baseline"`
+		System      SystemInfo                `json:"system"`
+		Connections []ConnectionReport        `json:"connections"`
+		Processes   []ProcessReport           `json:"processes"`
+		Risks       []RiskReport              `json:"risks"`
+		Security    []SecurityReport          `json:"security"`
+		Baseline    BaselineReport            `json:"baseline"`
 		Findings    Findings                  `json:"findings"`
 		DNSLookups  int                       `json:"dns_lookups"`
 	}
@@ -488,7 +529,7 @@ func GenerateJSON(data Data, filename string) error {
 }
 
 // GenerateCSV writes connections and risks as CSV files.
-func GenerateCSV(data Data, connectionsFile string, risksFile string) error {
+func GenerateCSV(data ReportData, connectionsFile string, risksFile string) error {
 	if err := writeConnectionsCSV(data.Connections, connectionsFile); err != nil {
 		return err
 	}
@@ -498,7 +539,7 @@ func GenerateCSV(data Data, connectionsFile string, risksFile string) error {
 	return nil
 }
 
-func writeConnectionsCSV(conns []scanner.Connection, filename string) error {
+func writeConnectionsCSV(conns []ConnectionReport, filename string) error {
 	f, err := os.Create(filename)
 	if err != nil {
 		return fmt.Errorf("failed to create CSV file: %w", err)
@@ -535,7 +576,7 @@ func writeConnectionsCSV(conns []scanner.Connection, filename string) error {
 	return nil
 }
 
-func writeRisksCSV(risks []scanner.ConnectionRisk, filename string) error {
+func writeRisksCSV(risks []RiskReport, filename string) error {
 	f, err := os.Create(filename)
 	if err != nil {
 		return fmt.Errorf("failed to create CSV file: %w", err)

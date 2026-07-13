@@ -8,23 +8,21 @@ import (
 	"testing"
 
 	"networksentinel/baseline"
-	"networksentinel/processinfo"
 	"networksentinel/scanner"
-	"networksentinel/systeminfo"
 )
 
 func TestSummarize(t *testing.T) {
-	data := Data{
-		Connections: []scanner.Connection{
+	data := ReportData{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443},
 			{ProcessID: 2, Process: "cmd.exe", Direction: "outbound", RemoteAddr: "1.1.1.1", RemotePort: 4444},
 			{ProcessID: 3, Process: "svchost.exe", Direction: "inbound", RemoteAddr: "0.0.0.0", RemotePort: 445},
 		},
-		Risks: []scanner.ConnectionRisk{
-			{Connection: scanner.Connection{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskMedium, IsWhitelisted: false},
+		Risks: []RiskReport{
+			{ConnectionReport: ConnectionReport{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskMedium, IsWhitelisted: false},
 		},
-		Security: map[int]processinfo.Info{
-			2: {PID: 2, Name: "cmd.exe", PrivLevel: processinfo.Elevated, IsSigned: false},
+		Security: []SecurityReport{
+			{PID: 2, Name: "cmd.exe", PrivLevel: "elevated", IsSigned: false},
 		},
 	}
 
@@ -47,7 +45,7 @@ func TestSummarize(t *testing.T) {
 }
 
 func TestSummarize_Empty(t *testing.T) {
-	f := Summarize(Data{})
+	f := Summarize(ReportData{})
 	if f.TotalOutbound != 0 {
 		t.Errorf("TotalOutbound = %d, want 0", f.TotalOutbound)
 	}
@@ -57,12 +55,12 @@ func TestSummarize_Empty(t *testing.T) {
 }
 
 func TestSummarize_Whitelisted(t *testing.T) {
-	data := Data{
-		Connections: []scanner.Connection{
+	data := ReportData{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443},
 		},
-		Risks: []scanner.ConnectionRisk{
-			{Connection: scanner.Connection{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskMedium, IsWhitelisted: true},
+		Risks: []RiskReport{
+			{ConnectionReport: ConnectionReport{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskMedium, IsWhitelisted: true},
 		},
 	}
 
@@ -73,8 +71,8 @@ func TestSummarize_Whitelisted(t *testing.T) {
 }
 
 func TestSummarize_HighestRisk(t *testing.T) {
-	data := Data{
-		Risks: []scanner.ConnectionRisk{
+	data := ReportData{
+		Risks: []RiskReport{
 			{RiskLevel: scanner.RiskCritical},
 			{RiskLevel: scanner.RiskMedium},
 			{RiskLevel: scanner.RiskLow},
@@ -91,20 +89,20 @@ func TestGenerateJSON(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "test_report.json")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "testhost",
 			OSPlatform: "windows",
 			LocalIPs:   []string{"127.0.0.1"},
 		},
-		Connections: []scanner.Connection{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443, DNSName: "dns.google"},
 		},
-		Processes: []scanner.ProcessEntry{
+		Processes: []ProcessReport{
 			{PID: 1, Name: "chrome.exe"},
 		},
-		Risks: []scanner.ConnectionRisk{
-			{Connection: scanner.Connection{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskLow},
+		Risks: []RiskReport{
+			{ConnectionReport: ConnectionReport{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskLow},
 		},
 	}
 
@@ -145,8 +143,8 @@ func TestGenerateJSON_Empty(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "empty.json")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "empty",
 			OSPlatform: "linux",
 		},
@@ -171,13 +169,13 @@ func TestGenerateCSV(t *testing.T) {
 	connFile := filepath.Join(tmpDir, "connections.csv")
 	risksFile := filepath.Join(tmpDir, "risks.csv")
 
-	data := Data{
-		Connections: []scanner.Connection{
+	data := ReportData{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443, DNSName: "dns.google"},
 			{ProcessID: 2, Process: "cmd.exe", Direction: "outbound", RemoteAddr: "1.1.1.1", RemotePort: 4444},
 		},
-		Risks: []scanner.ConnectionRisk{
-			{Connection: scanner.Connection{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskMedium, RiskReasons: []string{"suspicious port 4444"}},
+		Risks: []RiskReport{
+			{ConnectionReport: ConnectionReport{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskMedium, RiskReasons: []string{"suspicious port 4444"}},
 		},
 	}
 
@@ -214,7 +212,7 @@ func TestGenerateCSV_Empty(t *testing.T) {
 	connFile := filepath.Join(tmpDir, "empty_conn.csv")
 	risksFile := filepath.Join(tmpDir, "empty_risks.csv")
 
-	data := Data{}
+	data := ReportData{}
 
 	err := GenerateCSV(data, connFile, risksFile)
 	if err != nil {
@@ -279,16 +277,16 @@ func TestGenerateMarkdown_Basic(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "test.md")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "testhost",
 			OSPlatform: "windows",
 			LocalIPs:   []string{"127.0.0.1"},
 		},
-		Connections: []scanner.Connection{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443, DNSName: "dns.google"},
 		},
-		Risks: []scanner.ConnectionRisk{},
+		Risks: []RiskReport{},
 	}
 
 	err := GenerateMarkdown(data, filename)
@@ -319,13 +317,13 @@ func TestGenerateMarkdown_NoRisks(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "no_risks.md")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "clean",
 			OSPlatform: "linux",
 		},
-		Connections: []scanner.Connection{},
-		Risks:       []scanner.ConnectionRisk{},
+		Connections: []ConnectionReport{},
+		Risks:       []RiskReport{},
 	}
 
 	err := GenerateMarkdown(data, filename)
@@ -347,12 +345,12 @@ func TestGenerateJSON_DNSCount(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "dns_count.json")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "dns-test",
 			OSPlatform: "windows",
 		},
-		Connections: []scanner.Connection{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443, DNSName: "dns.google"},
 			{ProcessID: 2, Process: "cmd.exe", Direction: "outbound", RemoteAddr: "1.1.1.1", RemotePort: 443},
 			{ProcessID: 3, Process: "svchost.exe", Direction: "outbound", RemoteAddr: "1.0.0.1", RemotePort: 443, DNSName: "one.one.one.one"},
@@ -385,12 +383,12 @@ func TestGenerateCSV_RisksWithWhitelisted(t *testing.T) {
 	connFile := filepath.Join(tmpDir, "wl_conn.csv")
 	risksFile := filepath.Join(tmpDir, "wl_risks.csv")
 
-	data := Data{
-		Connections: []scanner.Connection{
+	data := ReportData{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443},
 		},
-		Risks: []scanner.ConnectionRisk{
-			{Connection: scanner.Connection{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskMedium, IsWhitelisted: true, RiskReasons: []string{"suspicious port 443"}},
+		Risks: []RiskReport{
+			{ConnectionReport: ConnectionReport{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskMedium, IsWhitelisted: true, RiskReasons: []string{"suspicious port 443"}},
 		},
 	}
 
@@ -412,18 +410,18 @@ func TestGenerateMarkdown_WhitelistedSection(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "wl.md")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "wl-test",
 			OSPlatform: "windows",
 		},
-		Connections: []scanner.Connection{},
-		Risks: []scanner.ConnectionRisk{
+		Connections: []ConnectionReport{},
+		Risks: []RiskReport{
 			{
-				Connection:    scanner.Connection{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443, DNSName: "dns.google"},
-				RiskLevel:     scanner.RiskMedium,
-				IsWhitelisted: true,
-				RiskReasons:   []string{"suspicious port 443"},
+				ConnectionReport: ConnectionReport{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443, DNSName: "dns.google"},
+				RiskLevel:        scanner.RiskMedium,
+				IsWhitelisted:    true,
+				RiskReasons:      []string{"suspicious port 443"},
 			},
 		},
 		Whitelist: []WhitelistedIP{
@@ -453,10 +451,10 @@ func TestGenerateMarkdown_WhitelistedNoRisks(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "wl_no_risks.md")
 
-	data := Data{
-		System:      &systeminfo.SystemDetails{Hostname: "test", OSPlatform: "linux"},
-		Connections: []scanner.Connection{},
-		Risks:       []scanner.ConnectionRisk{},
+	data := ReportData{
+		System:    SystemInfo{Hostname: "test", OSPlatform: "linux"},
+		Connections: []ConnectionReport{},
+		Risks:       []RiskReport{},
 		Whitelist:   []WhitelistedIP{{IP: "8.8.8.8", Comment: "Google DNS"}},
 	}
 
@@ -476,17 +474,17 @@ func TestGenerateMarkdown_WhitelistedNoRisks(t *testing.T) {
 }
 
 func TestSummarize_CountFindings(t *testing.T) {
-	conns := []scanner.Connection{
+	conns := []ConnectionReport{
 		{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443},
 		{ProcessID: 2, Process: "cmd.exe", Direction: "outbound", RemoteAddr: "1.1.1.1", RemotePort: 4444},
 		{ProcessID: 3, Process: "svchost.exe", Direction: "inbound", RemoteAddr: "0.0.0.0", RemotePort: 445},
 	}
-	risks := []scanner.ConnectionRisk{
-		{Connection: scanner.Connection{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskHigh},
-		{Connection: scanner.Connection{ProcessID: 4, Process: "powershell.exe", RemoteAddr: "2.2.2.2", RemotePort: 443}, RiskLevel: scanner.RiskCritical},
+	risks := []RiskReport{
+		{ConnectionReport: ConnectionReport{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskHigh},
+		{ConnectionReport: ConnectionReport{ProcessID: 4, Process: "powershell.exe", RemoteAddr: "2.2.2.2", RemotePort: 443}, RiskLevel: scanner.RiskCritical},
 	}
 
-	f := countFindings(conns, risks, 0)
+	f := countFindings(conns, risks, nil)
 	if f.TotalOutbound != 2 {
 		t.Errorf("TotalOutbound = %d, want 2", f.TotalOutbound)
 	}
@@ -511,12 +509,12 @@ func TestSummarize_CountFindings(t *testing.T) {
 }
 
 func TestSummarize_Baseline(t *testing.T) {
-	data := Data{
-		Connections: []scanner.Connection{
+	data := ReportData{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443},
 		},
-		Risks: []scanner.ConnectionRisk{},
-		Baseline: baseline.DiffResult{
+		Risks: []RiskReport{},
+		Baseline: BaselineReport{
 			New: []baseline.Entry{
 				{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443},
 			},
@@ -545,17 +543,17 @@ func TestGenerateJSON_WhitelistedCount(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "wl_count.json")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "wl-count",
 			OSPlatform: "windows",
 		},
-		Connections: []scanner.Connection{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443},
 		},
-		Risks: []scanner.ConnectionRisk{
-			{Connection: scanner.Connection{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskMedium, IsWhitelisted: true},
-			{Connection: scanner.Connection{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskHigh, IsWhitelisted: false},
+		Risks: []RiskReport{
+			{ConnectionReport: ConnectionReport{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443}, RiskLevel: scanner.RiskMedium, IsWhitelisted: true},
+			{ConnectionReport: ConnectionReport{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444}, RiskLevel: scanner.RiskHigh, IsWhitelisted: false},
 		},
 	}
 
@@ -582,8 +580,8 @@ func TestGenerateJSON_WhitelistedCount(t *testing.T) {
 }
 
 func TestSummarize_NoOutbound(t *testing.T) {
-	data := Data{
-		Connections: []scanner.Connection{
+	data := ReportData{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "svchost.exe", Direction: "inbound", RemoteAddr: "0.0.0.0", RemotePort: 445},
 		},
 	}
@@ -598,12 +596,12 @@ func TestGenerateMarkdown_ConnStateSummary(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "conn_state.md")
 
-	data := Data{
-		System: &systeminfo.SystemDetails{
+	data := ReportData{
+		System: SystemInfo{
 			Hostname:   "state-test",
 			OSPlatform: "windows",
 		},
-		Connections: []scanner.Connection{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", State: "ESTABLISHED", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443},
 			{ProcessID: 2, Process: "cmd.exe", State: "CLOSE_WAIT", Direction: "outbound", RemoteAddr: "1.1.1.1", RemotePort: 443},
 			{ProcessID: 3, Process: "svchost.exe", State: "LISTENING", Direction: "inbound", RemoteAddr: "0.0.0.0", RemotePort: 445},
@@ -635,11 +633,11 @@ func TestGenerateMarkdown_NewConnectionsSection(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "new_conn.md")
 
-	data := Data{
-		System:      &systeminfo.SystemDetails{Hostname: "test", OSPlatform: "linux"},
-		Connections: []scanner.Connection{},
-		Risks:       []scanner.ConnectionRisk{},
-		Baseline: baseline.DiffResult{
+	data := ReportData{
+		System:      SystemInfo{Hostname: "test", OSPlatform: "linux"},
+		Connections: []ConnectionReport{},
+		Risks:       []RiskReport{},
+		Baseline: BaselineReport{
 			New: []baseline.Entry{
 				{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443, State: "ESTABLISHED"},
 			},
@@ -665,11 +663,11 @@ func TestGenerateMarkdown_DisappearedSection(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "gone_conn.md")
 
-	data := Data{
-		System:      &systeminfo.SystemDetails{Hostname: "test", OSPlatform: "linux"},
-		Connections: []scanner.Connection{},
-		Risks:       []scanner.ConnectionRisk{},
-		Baseline: baseline.DiffResult{
+	data := ReportData{
+		System:      SystemInfo{Hostname: "test", OSPlatform: "linux"},
+		Connections: []ConnectionReport{},
+		Risks:       []RiskReport{},
+		Baseline: BaselineReport{
 			Gone: []baseline.Entry{
 				{ProcessID: 2, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 443, State: "ESTABLISHED"},
 			},
@@ -707,14 +705,14 @@ func TestGenerateMarkdown_WhitelistedWithSpecialChars(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "special.md")
 
-	data := Data{
-		System:      &systeminfo.SystemDetails{Hostname: "test", OSPlatform: "linux"},
-		Connections: []scanner.Connection{},
-		Risks: []scanner.ConnectionRisk{
+	data := ReportData{
+		System:      SystemInfo{Hostname: "test", OSPlatform: "linux"},
+		Connections: []ConnectionReport{},
+		Risks: []RiskReport{
 			{
-				Connection:    scanner.Connection{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443},
-				RiskLevel:     scanner.RiskMedium,
-				IsWhitelisted: true,
+				ConnectionReport: ConnectionReport{ProcessID: 1, Process: "chrome.exe", RemoteAddr: "8.8.8.8", RemotePort: 443},
+				RiskLevel:        scanner.RiskMedium,
+				IsWhitelisted:    true,
 			},
 		},
 		Whitelist: []WhitelistedIP{
@@ -741,10 +739,10 @@ func TestGenerateMarkdown_NoBaselineFound(t *testing.T) {
 	tmpDir := t.TempDir()
 	filename := filepath.Join(tmpDir, "no_baseline.md")
 
-	data := Data{
-		System:      &systeminfo.SystemDetails{Hostname: "test", OSPlatform: "linux"},
-		Connections: []scanner.Connection{},
-		Risks:       []scanner.ConnectionRisk{},
+	data := ReportData{
+		System:      SystemInfo{Hostname: "test", OSPlatform: "linux"},
+		Connections: []ConnectionReport{},
+		Risks:       []RiskReport{},
 	}
 
 	err := GenerateMarkdown(data, filename)
@@ -767,14 +765,14 @@ func TestGenerateCSV_RisksWithMultipleReasons(t *testing.T) {
 	connFile := filepath.Join(tmpDir, "multi_reason_conn.csv")
 	risksFile := filepath.Join(tmpDir, "multi_reason_risks.csv")
 
-	data := Data{
-		Connections: []scanner.Connection{},
-		Risks: []scanner.ConnectionRisk{
+	data := ReportData{
+		Connections: []ConnectionReport{},
+		Risks: []RiskReport{
 			{
-				Connection:    scanner.Connection{ProcessID: 1, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444},
-				RiskLevel:     scanner.RiskCritical,
-				RiskReasons:   []string{"suspicious port 4444", "suspicious process: cmd.exe", "connection state: SYN_SENT"},
-				IsWhitelisted: false,
+				ConnectionReport: ConnectionReport{ProcessID: 1, Process: "cmd.exe", RemoteAddr: "1.1.1.1", RemotePort: 4444},
+				RiskLevel:        scanner.RiskCritical,
+				RiskReasons:      []string{"suspicious port 4444", "suspicious process: cmd.exe", "connection state: SYN_SENT"},
+				IsWhitelisted:    false,
 			},
 		},
 	}
@@ -805,12 +803,12 @@ func TestGenerateCSV_ConnectionsWithDNSName(t *testing.T) {
 	connFile := filepath.Join(tmpDir, "dns_conn.csv")
 	risksFile := filepath.Join(tmpDir, "dns_risks.csv")
 
-	data := Data{
-		Connections: []scanner.Connection{
+	data := ReportData{
+		Connections: []ConnectionReport{
 			{ProcessID: 1, Process: "chrome.exe", Direction: "outbound", RemoteAddr: "8.8.8.8", RemotePort: 443, DNSName: "dns.google"},
 			{ProcessID: 2, Process: "cmd.exe", Direction: "outbound", RemoteAddr: "1.1.1.1", RemotePort: 443},
 		},
-		Risks: []scanner.ConnectionRisk{},
+		Risks: []RiskReport{},
 	}
 
 	err := GenerateCSV(data, connFile, risksFile)
